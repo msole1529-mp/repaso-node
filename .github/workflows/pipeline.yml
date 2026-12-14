@@ -1,0 +1,45 @@
+name: Validar y desplegar entorno Node
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validar-y-probar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Validar sintaxis de Docker Compose
+        run: docker compose -f despliegue/compose/docker-compose.yml config
+
+      - name: Construir y levantar contenedores
+        run: docker compose -f despliegue/compose/docker-compose.yml up -d --build
+
+      - name: Esperar estado saludable (healthy) de ambos servicios
+        run: |
+          for i in {1..30}; do
+            BD_STATUS=$(docker inspect --format='{{.State.Health.Status}}' db_node 2>/dev/null || echo "starting")
+            WEB_STATUS=$(docker inspect --format='{{.State.Health.Status}}' web_node 2>/dev/null || echo "starting")
+            echo "Intento $i -> BD: $BD_STATUS | WEB: $WEB_STATUS"
+            if [ "$BD_STATUS" = "healthy" ] && [ "$WEB_STATUS" = "healthy" ]; then
+              echo "Ambos servicios estan saludables."
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose -f despliegue/compose/docker-compose.yml logs
+          exit 1
+
+      - name: Probar endpoints JSON (/health y /)
+        run: |
+          curl -f http://localhost:3000/health
+          curl -f http://localhost:3000/
+
+      - name: Limpiar contenedores de prueba
+        if: always()
+        run: docker compose -f despliegue/compose/docker-compose.yml down -v
